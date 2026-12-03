@@ -58,8 +58,9 @@ struct RepoBypassAudit {
     bpr_raw: Option<serde_json::Value>,
     /// Ways to bypass the traditional branch protection
     bpr_bypasses: Vec<String>,
-    /// The raw rulesets, as returned by GitHub (for verbose output)
-    rulesets_raw: serde_json::Value,
+    /// The raw rules applying to the default branch, as returned by GitHub
+    /// (for verbose output, matching the original audit's `Rulesets:` dump)
+    branch_rules_raw: Option<serde_json::Value>,
     /// Ways to bypass the active rulesets
     ruleset_bypasses: Vec<String>,
     /// Rulesets that are not active, hence not enforced at all
@@ -123,8 +124,10 @@ enum BprFetch {
     /// There is no branch protection (GitHub replies with a 404)
     Absent,
     /// We could not read the branch protection (e.g. a 403): the findings are
-    /// unknown, not absent, so we must not report them as "no protection"
-    Inaccessible,
+    /// unknown, not absent, so we must not report them as "no protection".
+    /// The raw error body is kept so verbose output can show it, as the
+    /// original audit did.
+    Inaccessible(serde_json::Value),
 }
 
 /// Fetch the traditional branch protection for the given branch.
@@ -148,7 +151,7 @@ fn get_bpr(client: &GitHubClient, repo: impl Display, branch: impl Display) -> B
             if res.get("status").and_then(|s| s.as_str()) == Some("403")
                 || res.get("message").is_some()
             {
-                return BprFetch::Inaccessible;
+                return BprFetch::Inaccessible(res);
             }
             BprFetch::Present(res)
         }
@@ -176,6 +179,32 @@ fn get_rulesets_raw(client: &GitHubClient, repo: impl Display) -> serde_json::Va
             panic!(
                 "{} for repo {}: {}",
                 "I couldn't fetch the repo's rulesets".red(),
+                repo,
+                e
+            );
+        }
+    }
+}
+
+/// Fetch the raw rules applying to the given branch, as returned by GitHub.
+///
+/// This is the payload the original audit dumped under `Rulesets:` (it is a
+/// list of rules, not rulesets). The bypass analysis uses `/rulesets` instead,
+/// so this is only fetched when verbose output is requested.
+fn get_branch_rules_raw(
+    client: &GitHubClient,
+    repo: impl Display,
+    branch: impl Display,
+) -> serde_json::Value {
+    match client.get_json(
+        &format!("/repos/{}/{repo}/rules/branches/{branch}", client.org()),
+        None,
+    ) {
+        Ok(res) => res,
+        Err(e) => {
+            panic!(
+                "{} for repo {}: {}",
+                "I couldn't fetch the repo's rules".red(),
                 repo,
                 e
             );
@@ -420,8 +449,8 @@ fn print_recap(results: &[RepoBypassAudit]) {
 }
 
 /// Run the branch protection bypass audit on the given repos (or all org repos
-/// if none are passed). When `verbose` is set, also dump the raw BPRs and
-/// rulesets as returned by GitHub.
+/// if none are passed). When `verbose` is set, also dump the raw BPRs and the
+/// rules applying to the default branch, as returned by GitHub.
 pub fn run_audit(client: GitHubClient, repos: Option<Vec<String>>, verbose: bool) {
     println!("{}", "GitHub Branch Protection Bypass Audit".white().bold());
     println!(
@@ -440,8 +469,8 @@ pub fn run_audit(client: GitHubClient, repos: Option<Vec<String>>, verbose: bool
     for repo in &repos {
         let default_branch = get_default_branch(&client, repo);
         let bpr = get_bpr(&client, repo, &default_branch);
-        let rulesets_raw = get_rulesets_raw(&client, repo);
-        let (mut rulesets, unparsed_rulesets) = parse_rulesets(&rulesets_raw, repo);
+        let rulesets_list = get_rulesets_raw(&client, repo);
+        let (mut rulesets, unparsed_rulesets) = parse_rulesets(&rulesets_list, repo);
 
         // The list endpoint does not populate bypass_actors: fetch each
         // ruleset individually to get them. We only need the details of
@@ -470,9 +499,20 @@ pub fn run_audit(client: GitHubClient, repos: Option<Vec<String>>, verbose: bool
         let (ruleset_bypasses, inactive_rulesets) = analyze_rulesets(&resolver, &client, &rulesets);
 
         let (has_bpr, bpr_raw, bpr_bypasses, bpr_inaccessible) = match bpr {
-            BprFetch::Present(raw) => (true, Some(raw.clone()), analyze_bpr(&raw), false),
+            BprFetch::Present(raw) => {
+                let bypasses = analyze_bpr(&raw);
+                (true, Some(raw), bypasses, false)
+            }
             BprFetch::Absent => (false, None, vec![], false),
-            BprFetch::Inaccessible => (false, None, vec![], true),
+            BprFetch::Inaccessible(raw) => (false, Some(raw), vec![], true),
+        };
+
+        // The branch-rules payload is only needed for verbose output; skip the
+        // extra API call otherwise.
+        let branch_rules_raw = if verbose {
+            Some(get_branch_rules_raw(&client, repo, &default_branch))
+        } else {
+            None
         };
 
         results.push(RepoBypassAudit {
@@ -481,7 +521,7 @@ pub fn run_audit(client: GitHubClient, repos: Option<Vec<String>>, verbose: bool
             has_bpr,
             bpr_raw,
             bpr_bypasses,
-            rulesets_raw: rulesets_raw.clone(),
+            branch_rules_raw,
             ruleset_bypasses,
             inactive_rulesets,
             unparsed_rulesets,
@@ -541,7 +581,8 @@ pub fn run_audit(client: GitHubClient, repos: Option<Vec<String>>, verbose: bool
             );
         }
 
-        // Dump the raw BPRs and rulesets, as the original audit did
+        // Dump the raw BPRs and the rules applying to the branch, as the
+        // original audit did
         if verbose {
             let bprs_raw = result
                 .bpr_raw
@@ -550,8 +591,12 @@ pub fn run_audit(client: GitHubClient, repos: Option<Vec<String>>, verbose: bool
                 .unwrap_or_else(|| "Empty".to_string());
             println!("{} {bprs_raw}\n", "          BPRs:".yellow());
 
-            let rulesets_raw = serde_json::to_string_pretty(&result.rulesets_raw).unwrap();
-            println!("{} {rulesets_raw}\n\n", "      Rulesets:".yellow());
+            let rules_raw = result
+                .branch_rules_raw
+                .as_ref()
+                .map(|rules| serde_json::to_string_pretty(rules).unwrap())
+                .unwrap_or_else(|| "Empty".to_string());
+            println!("{} {rules_raw}\n\n", "      Rulesets:".yellow());
         }
 
         println!();

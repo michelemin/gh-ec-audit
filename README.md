@@ -10,7 +10,7 @@ This CLI audits a GitHub organization across several areas (external collaborato
 - **Deploy Keys audit (`--dk`)**: Lists deploy keys per repository; flags keys added by non-members. With `--all`, prints keys regardless of who added them.
 - **Members audit (`--mem`)**: Lists organization members (currently prints the member avatar URLs).
 - **Admin audit (`--admin`)**: Finds repo admins who are not organization admins and not members of a repo admin team. Supports limiting to `--repos`.
-- **BPR & Rulesets audit (`--bpr`)**: For each repo, prints the default branch, Branch Protection Rules JSON, and Rulesets JSON.
+- **BPR & Rulesets bypass audit (`--bpr`)**: For each repo, reports whether the default branch is unprotected or whether its Branch Protection Rules / Rulesets can be bypassed, and prints a recap. Use `--verbose` to also dump the raw BPR JSON and the rules applying to the default branch, as returned by GitHub.
 - **Team permissions audit (`--teamperm --team <slug>`)**: Lists repositories a team can access with highest permission per repo.
 - **Empty teams audit (`--emptyteams`)**: Lists teams with no members and how many repos each can access.
 - **CODEOWNERS audit (`--codeowners`)**: Fetches CODEOWNERS files across the org (via repo enumeration or GitHub Search) and checks:
