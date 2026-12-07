@@ -13,6 +13,7 @@ pub mod external_collaborator;
 pub mod github;
 pub mod gql_queries;
 pub mod members;
+pub mod repo_roles;
 pub mod repos;
 pub mod teams;
 pub mod uar;

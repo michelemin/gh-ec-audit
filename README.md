@@ -21,6 +21,7 @@ This CLI audits a GitHub organization across several areas (external collaborato
 - **Team occurrences in CODEOWNERS (`--team-in-codeowners --team <slug>`)**: Finds where a team is referenced in CODEOWNERS across the org (useful before renames/removals).
 - **Repository protection compliance (`--comp-check`)**: Scores each repository's default-branch protection from 0 to 8, combining classic Branch Protection Rules and the newer Rulesets. Checks: PR requires one approval, dismiss stale reviews, require code-owner review, force-push disabled, deletion disabled, signed commits required, required status checks, and CODEOWNERS validity. Use `--comp-checks` to select a subset, `--active-repo-only` to skip archived/disabled repos, and `--comp-check-csv <FILE>` to export (appends and skips already-processed repos).
 - **Organization repositories audit (`--org-repos`)**: Summarizes repository counts by visibility/archived state and reports security features (secret scanning, push protection, Dependabot) that are not enabled on public repos.
+- **Repository roles audit (`--repo-roles`)**: For each repo (or the repos passed with `--repos`), groups users and teams by their role, including custom repository roles. With `--csv`, writes `output/repo_roles.csv`.
 - **User Access Review (`--uar --repos <list>`)**: For each repo, uses its CODEOWNERS file when present (otherwise falls back to repo permissions) to build user/team access mappings. With `--csv`, writes `output/codeowners_uar.csv`, `output/traditional_uar.csv`, `output/teams_access.csv`, and `output/teams_membership.csv`; with `--zip <file>`, archives the output folder and prints its SHA256.
 - **Security alerts audit (`--alerts`)**: Counts open Dependabot and code-scanning alerts per repo by severity. With `--csv`, writes `output/alerts.csv`.
 
@@ -146,6 +147,26 @@ gh-ec-audit --bpr --repos repo-one,repo-two
 ```bash
 gh-ec-audit --teamperm --team my-team-slug
 ```
+
+#### Repository Roles
+
+```bash
+# All repositories
+gh-ec-audit --repo-roles
+
+# Limited to specific repositories
+gh-ec-audit --repo-roles --repos repo-one,repo-two
+
+# Only holders of one role (built-in or custom)
+gh-ec-audit --repo-roles --role-name "Custom Role A"
+
+# Write the results to output/repo_roles.csv
+gh-ec-audit --repo-roles --csv
+```
+
+User roles are the effective roles GitHub reports (the highest role after considering repo, team, organization and enterprise grants). Users whose effective role is already covered by a team they belong to are omitted so the access is shown once, under the team. Custom role names are preserved. Reading team memberships requires the **Members: Read** organization permission; if it is unavailable, the audit warns and falls back to showing effective user roles. With `--role-name`, repos without a match are skipped and a final summary reports how many repos matched.
+
+The CSV has the columns `Repo,Role,Type(User/Team),User/Team Name`, with one row per user or team holder.
 
 #### Empty Teams
 

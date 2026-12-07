@@ -8,6 +8,7 @@ use clap::Parser;
 use gh_ec_audit::alerts;
 use gh_ec_audit::codeowners;
 use gh_ec_audit::members;
+use gh_ec_audit::repo_roles;
 use gh_ec_audit::repos;
 use gh_ec_audit::teams;
 use gh_ec_audit::uar;
@@ -85,6 +86,14 @@ struct Args {
     /// Audit the repos in the org
     #[clap(long)]
     org_repos: bool,
+
+    /// Dump the roles assigned to the given repos and who holds them
+    #[clap(long = "repo-roles")]
+    repo_roles: bool,
+
+    /// Only show holders of this role (built-in or custom)
+    #[clap(long = "role-name", value_name = "ROLE")]
+    role_name: Option<String>,
 
     /// Perform a User Access Review
     #[clap(long)]
@@ -177,6 +186,8 @@ fn main() {
         }
     } else if args.org_repos {
         repos::run_repos_audit(client);
+    } else if args.repo_roles {
+        repo_roles::run_audit(client, args.repos, args.role_name, args.csv);
     } else if args.uar {
         if args.zip.is_some() && !args.csv {
             panic!("You cannot produce a zip archive if you are not generating CSV files")
